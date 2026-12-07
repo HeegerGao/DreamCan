@@ -63,6 +63,29 @@ class Planner:
         return (x * self.std + self.mean).clamp(0.0, 1.0)
 
     @torch.no_grad()
+    def sample(self, *inputs, steps):
+        """policy.sample with guidance on the instruction: v = v + (w - 1) * (v - v_without_instruction)."""
+        p, w = self.policy, self.args.cfg_lang
+        if w == 1.0:
+            return p.sample(*inputs, steps=steps)
+        b = inputs[0].shape[0]
+        x = torch.randn(b, p.action_chunk_len, p.action_dim, device=self.device)
+        cond = p.encode_prefix(*inputs)
+        keep = torch.zeros(b, 1, 1, device=self.device, dtype=torch.bool)
+        # second prefix: subgoals kept, instruction replaced by the null token that instruction dropout trained
+        p.drop_masks = lambda n, dev: (keep, ~keep)
+        try:
+            no_lang = p.encode_prefix(*inputs)
+        finally:
+            del p.drop_masks
+        dt = 1.0 / steps
+        for k in range(steps):
+            t = torch.full((b,), (k + 0.5) * dt, device=self.device)
+            v = p.denoise(cond, x, t)
+            x = x + (v + (w - 1.0) * (v - p.denoise(no_lang, x, t))) * dt
+        return x
+    
+    @torch.no_grad()
     def act(self, hist_main, hist_wrist, obs, instruction, seed):
         cond = (self.unit(hist_main[-1]) * 255.0).round().byte().permute(1, 2, 0).cpu().numpy()
         goals = generate_subgoals(self.pipe, Image.fromarray(cond), instruction, seed, steps=self.args.wan_steps)
@@ -75,7 +98,7 @@ class Planner:
         radio_local, _ = radio_encode(self.radio, self.unit(images.reshape(-1, *images.shape[3:])), 8)
         state = torch.from_numpy(proprio(obs, self.stats)).unsqueeze(0).to(self.device)
         task = torch.tensor([self.instructions.index(instruction)], device=self.device)
-        chunk = self.policy.sample(
+        chunk = self.sample(
             images,
             radio_local.reshape(1, l, len(views), *radio_local.shape[1:]),
             state,
@@ -168,6 +191,7 @@ def main():
     p.add_argument("--exec_steps", type=int, default=8)
     p.add_argument("--flow_steps", type=int, default=20)
     p.add_argument("--wan_steps", type=int, default=30)
+    p.add_argument("--cfg_lang", type=float, default=1.0, help="guidance weight on the instruction (1: off)")
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
 
