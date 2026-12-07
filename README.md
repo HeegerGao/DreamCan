@@ -145,7 +145,7 @@ torchrun --standalone --nproc_per_node 8 scripts/train_policy.py --config config
 ```bash
 python scripts/eval_libero.py --checkpoint checkpoints/libero_long/policy.pt \
   --lora checkpoints/libero_long/wan_lora.safetensors --wan_root checkpoints/Wan2.2-TI2V-5B \
-  --out_dir eval/libero_long --gpus 0,1,2,3,4,5,6,7
+  --out_dir eval/libero_long --gpus 0,1,2,3,4,5,6,7 --cfg_lang 5
 ```
 
 ## Push-T
